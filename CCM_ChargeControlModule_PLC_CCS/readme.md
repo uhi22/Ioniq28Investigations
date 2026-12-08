@@ -1,4 +1,6 @@
 
+Firmware patch for a pedal-adjustable DC charge current: [patchingForFeatureAdjustableChargeCurrent](patchingForFeatureAdjustableChargeCurrent/README.md)
+
 # Pictures
 
 ![image](CCM_frontside.jpg)
@@ -448,6 +450,13 @@ python vehiclesim.py -d 120 --current 0:60,20:30,40:80   # current profile, t (s
 
 The script logs the CCM_ChargeProgress, and during the CurrentDemand once per second the target current and the EVSE present voltage and current.
 Tested on the bench: complete session, EVTargetCurrent follows the profile, RemainingTimeToFullSoC / ToBulkSoC = 1380s / 840s.
+
+
+### Firmware patch: adjustable charge current with the pedals
+
+Instead of modifying 0x59C on the way to the CCM, the CCM firmware itself can be patched: tapping the brake pedal during DC charging lowers the charge current, tapping the accelerator raises it again (reduce only, never above the car's request). Read-out, patch and flash work over CAN via the CCM's bootloader; only our own bytes are published, the vendor firmware comes from the read-out of your own unit. Bench-tested only so far.
+
+See [patchingForFeatureAdjustableChargeCurrent](patchingForFeatureAdjustableChargeCurrent/README.md).
 
 
 ### Cross reference to the Kona (similar but not the same)

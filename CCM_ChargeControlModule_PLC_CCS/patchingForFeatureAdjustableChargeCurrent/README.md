@@ -1,0 +1,224 @@
+# Adjustable DC charge current for the Ioniq 28 kWh CCM
+
+A small firmware patch for the Charge Control Module (CCM, the CCS/PLC controller) of the
+Hyundai Ioniq 28 kWh. During CCS DC charging, the driver can lower the charge current
+by **tapping the brake pedal**, and raise it again by **tapping the accelerator pedal**. No
+extra hardware is needed: the patch runs inside the CCM's own application.
+
+The tools here read the CCM's code flash over CAN, add the patch to that read-out and flash the
+result back over CAN. Everything goes through the CCM's own bootloader. No JTAG is needed for
+the normal process.
+
+> **Status: bench-tested only.** The patch has run on a bench CCM against a simulated charger
+> ([pyPLC](https://github.com/uhi22/pyPLC)). It has **not yet been tested in a car at a real
+> charger**. Updates may follow, depending on the results of the field tests. Use it at your own
+> risk; read [Safety and recovery](#safety-and-recovery) first.
+
+## What the feature does
+
+The idea comes from [ioniq-chargepower-reducer](https://github.com/uhi22/ioniq-chargepower-reducer),
+an external STM32 board that sits on the CAN bus. This patch implements the same behaviour
+natively in the CCM.
+
+| You do | Effect |
+|---|---|
+| tap the **brake** pedal while DC charging | limit := current the charger delivers now − 10 A |
+| tap the **accelerator** pedal while DC charging | limit := current the charger delivers now + 10 A |
+| start a new charging session | limit := 100 A (the default) |
+| (always, every 10 ms) | requested current := min(what the car requests, limit) |
+
+- A **tap** is a press that is released within 1 s. Longer presses (holding the brake, driving)
+  are ignored.
+- Taps count only while energy is being transferred (the DIN 70121 *CurrentDemand* phase). Taps
+  before or after it are ignored.
+- The limit stays within **30 A … 200 A**. 200 A is above anything the car asks for, so at
+  200 A nothing is reduced.
+- **The patch only ever reduces.** It never requests more current than the car's battery
+  management asks for. Raising the limit means only "reduce less".
+- The default of 100 A at session start is a reduction only when the car asks for more than
+  100 A. Two accelerator taps at 100 A bring the limit up to 120 A, and so on.
+- You see the effect on the car's charging display and on the charger.
+
+Why you might want it: a quieter charger, less heat, or staying below a current that is known to
+trip a particular charger.
+
+## Supported firmware
+
+Only one CCM application version has been analysed. `patch.py` refuses any other version, and it
+refuses an image that is already patched.
+
+| Item | Value |
+|---|---|
+| Spare-part number (DID F187) | `91950G7200` |
+| Software version (DID F195) | `103` |
+| Hardware version (DID F193) | `101` |
+| SHA-256 of the application region 0x8000..0xBFFFF | `e7bfc504a2ffce31c752e2d4fbc86d131c72ee6be7c1afdd0e7a76a2af48796d` |
+
+Two units (from two different cars) had exactly this application. The hash only *identifies*
+the version; it contains none of the vendor's firmware.
+
+## What is in this folder
+
+| File | Purpose |
+|---|---|
+| [`readout.py`](readout.py) | reads the 768 KiB code flash of your CCM over CAN (bootloader service 0x23, ~3 min). The result is the input for `patch.py` **and your recovery image**. |
+| [`patch.py`](patch.py) | adds the patch to your read-out: checks the version, writes the jump and the hook, recomputes the application CRC. Offline, no CAN. |
+| [`flash.py`](flash.py) | flashes an image (patched or your original) over CAN (~3 min). Dry run by default. |
+| [`ccmcan.py`](ccmcan.py) | shared helpers: ISO-TP, UDS, the bootloader's seed→key algorithm, image CRC and checks |
+| [`hook/hook_limiter.bin`](hook/hook_limiter.bin) | **the patch as bytes** (1162 bytes, placed at 0x60000) |
+| [`hook/hook_limiter.S`](hook/hook_limiter.S), [`hook_common.inc`](hook/hook_common.inc), [`params.inc`](hook/params.inc) | the assembly source the bytes were built from, for information (PowerPC VLE) |
+| [`hook/hook_limiter.lst`](hook/hook_limiter.lst) | disassembly of the hook |
+| [`hook/simulate.py`](hook/simulate.py) | runs the hook's machine code in a CPU/FlexCAN/RAM model; 26 checks |
+| [`docs/software_architecture.md`](docs/software_architecture.md) | **how the patch interacts with the original firmware**: hook point, signals in/out, timing, RAM, CAN mailboxes |
+| [`docs/can_bootloader.md`](docs/can_bootloader.md) | the bootloader services used by the scripts: read-out, seed/key, flash sequence, image acceptance |
+| [`docs/recovery.md`](docs/recovery.md) | what can go wrong and how to get back, including JTAG |
+
+**Only our own bytes are published.** The patch consists of the hook (`hook/hook_limiter.bin`)
+and a 4-byte jump. The jump overwrites one original instruction (at 0x9A3E), which the hook must
+execute before it returns. `patch.py` copies that instruction **from your own read-out** into the
+hook's reserved slot (offset 0x1D4, shipped as zeros). The CRC is computed from your image. The
+vendor's firmware is never part of this repository; you read it from your own CCM.
+
+## Signals in and out of the patch
+
+| Direction | Signal | Where the patch gets it / puts it |
+|---|---|---|
+| in | accelerator pedal, CAN 0x200 byte 4 (pressed ≥ 0x40, released < 0x10) | own FlexCAN receive mailbox 56 |
+| in | brake pedal, CAN 0x394 byte 6 bit 7 | own FlexCAN receive mailbox 57 |
+| in | charging progress, CAN 0x5E9 byte 0 (0x3E = CurrentDemand) | the CCM's transmit buffer in RAM 0x4000_0164 |
+| in | EVSE present current, CAN 0x5E5 bytes 6..7 (LE16, 0.1 A) | the CCM's transmit buffer in RAM 0x4000_0152 |
+| in | target current requested by the car, CAN 0x59C bytes 4..5 (LE16, 0.1 A) | the CCM's copy in RAM 0x4000_AAE0 (BE16, 0.1 A) |
+| out | **clamped target current** → *EVTargetCurrent* in the DIN 70121 CurrentDemandReq | written back to RAM 0x4000_AAE0, only ever lowered |
+
+The patch sends no CAN frames and writes no non-volatile memory. Details:
+[docs/software_architecture.md](docs/software_architecture.md).
+
+## Requirements
+
+- Python 3.8 or newer, and `python-can`:
+  `python -m pip install python-can`
+- A CAN adapter at 500 kbit/s, connected to the CAN bus of the CCM:
+  - **FYSETC UCAN / any gs_usb (candleLight) adapter**: the default and the only one tested.
+    Also needs `python -m pip install gs_usb libusb-package`. On Windows the adapter must use the
+    WinUSB driver (e.g. installed with Zadig).
+  - **PEAK PCAN** (`--interface pcan --channel PCAN_USBBUS1`) and **SocketCAN** on Linux
+    (`--interface socketcan --channel can0`): supported by python-can and should work. **Untested.**
+- On the bench: a 12 V supply for the CCM, and a terminated CAN bus. In the car: ignition on,
+  **not charging**, no other diagnostic tester active, and a stable 12 V supply during the flash
+  (a charger on the 12 V battery helps).
+
+## Step by step
+
+All scripts do a **dry run** by default and only print what they would do. `--execute` makes
+them talk to the bus.
+
+**1. Read out your CCM** (~3 min, the CCM is reset into the bootloader and back):
+
+```
+python readout.py --out my_ccm_original.bin --execute
+```
+
+Keep this file safe. It is your **recovery image**, the only way back to stock (step 5).
+
+**2. Build the patched image** (offline):
+
+```
+python patch.py --in my_ccm_original.bin --out my_ccm_limiter.bin
+```
+
+It stops with an error if your CCM has a different software version or is already patched.
+
+**3. Optional: run the simulator** (no hardware):
+
+```
+python hook/simulate.py
+```
+
+**4. Flash the patched image** (~3 min):
+
+```
+python flash.py --file my_ccm_limiter.bin                  # dry run: checks the image
+python flash.py --file my_ccm_limiter.bin --execute --yes  # real flash
+```
+
+Do not interrupt the power or the CAN connection while flashing. If it is interrupted anyway,
+flash again; see [docs/recovery.md](docs/recovery.md). After the final reset the CCM runs the
+patched application and sends its cyclic frames (0x5E5, 0x5E9, …) again.
+
+**5. Back to stock** at any time, with your read-out from step 1:
+
+```
+python flash.py --file my_ccm_original.bin --execute --yes
+```
+
+The key for the bootloader's security access is computed by the scripts. To check it on its own:
+`python flash.py --seed 0x11223344`.
+
+## How the patch works (short)
+
+The CCM application calls its DIN 70121 charging state machine every 10 ms, also when it is not
+charging. The patch replaces the first instruction of that state machine with a jump to the hook
+at 0x60000, in a code-flash area that the original firmware leaves empty. Each time, the hook:
+
+1. sets up two spare CAN receive mailboxes for the pedal frames, once after power-up
+   (the original firmware filters these frames out),
+2. reads the pedal frames and detects taps,
+3. reads the charging progress and the present current from the CCM's own transmit buffers,
+4. computes the limit,
+5. lowers the car's target current in RAM to the limit, if it is above it,
+6. executes the overwritten original instruction and jumps back.
+
+Later in the same 10 ms cycle, the original firmware builds the CurrentDemandReq message from
+that RAM word. The charger therefore sees the reduced EVTargetCurrent, and the car's own request
+on CAN is not changed. The full description is in [docs/software_architecture.md](docs/software_architecture.md).
+
+## Test results (bench)
+
+The CCM was flashed over CAN with `flash.py` and verified via JTAG. It ran against pyPLC as a
+simulated charger with a simulated car requesting 80 A:
+
+| Event | Limit | EVTargetCurrent sent to the charger |
+|---|---|---|
+| ramp up | 100 A | 80 A (not reduced) |
+| brake tap | 70 A | 70 A |
+| brake tap | 60 A | 60 A |
+| accelerator tap | 70 A | 70 A |
+| brake held > 1 s | 70 A | 70 A (ignored) |
+
+Of 246 CurrentDemandReq messages, none carried an unreduced value after a tap. The read-out was
+bench-tested too: 768 KiB in 182 s, byte-identical to the image flashed before.
+
+**Not tested yet** (field test pending):
+
+- whether the car sends the pedal frames (0x200, 0x394) while it is charging and not READY,
+- the behaviour with a real car and a real charger,
+- PCAN and SocketCAN adapters.
+
+## Safety and recovery
+
+- The CCM's bootloader sits in a protected flash sector that a CAN flash never erases.
+- An interrupted or failed flash leaves the application marked invalid. The CCM then stays in
+  its bootloader, and you simply flash again. This case is recoverable over CAN.
+- The one case that needs JTAG: a flashed image that is complete and accepted, but then crashes.
+  The bootloader starts the application right away and has no time window for CAN. The published
+  hook has been simulated, run on the bench, and reproduced byte-for-byte, so this is not
+  expected. If it happens anyway, [docs/recovery.md](docs/recovery.md) describes the JTAG way
+  back.
+- Flash on the bench first if you can.
+
+## License and disclaimer
+
+Copyright (C) 2026 uhi22. This folder is free software: you can redistribute it and/or modify it
+under the terms of the **GNU General Public License, version 3** or (at your option) any later
+version. See [LICENSE](LICENSE).
+
+**Disclaimer.** This is a research project, provided **"as is", without any warranty**, to the
+extent permitted by law (see sections 15 and 16 of the GPL). Modifying the firmware of a
+vehicle control unit may damage the unit, the vehicle's battery or the charging equipment. It may
+void your warranty, and it may affect your vehicle's type approval and insurance. The patch has
+been tested only on a bench. You use it entirely at your own risk and are responsible for
+complying with the laws of your country. Do not flash while the car is charging or driving.
+
+"Hyundai" and "Ioniq" are trademarks of their owners and are used here only to name the vehicle
+this work applies to. This project is not affiliated with or endorsed by them. No vendor firmware
+is distributed here.

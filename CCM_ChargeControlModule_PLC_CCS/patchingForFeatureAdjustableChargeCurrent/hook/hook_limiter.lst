@@ -1,0 +1,320 @@
+# limiter hook: objdump -d -M vle of hook.elf (see docs/software_architecture.md, "Rebuilding the hook")
+
+hook.elf:     file format elf32-powerpc
+
+
+Disassembly of section .tramp:
+
+00009a3e <.tramp>:
+    9a3e:	78 05 65 c2 	e_b     60000 <hook_entry>
+
+Disassembly of section .hook:
+
+00060000 <hook_entry>:
+   60000:	7d 88 02 a6 	mflr    r12
+   60004:	70 68 e0 00 	e_lis   r3,16384
+   60008:	70 7c c0 00 	e_or2i  r3,57344
+   6000c:	70 9f e7 fc 	e_lis   r4,65532
+   60010:	70 80 c0 00 	e_or2i  r4,0
+   60014:	70 a8 e0 00 	e_lis   r5,16384
+   60018:	70 a1 c4 a4 	e_or2i  r5,3236
+   6001c:	50 a5 00 00 	e_lwz   r5,0(r5)
+   60020:	50 c3 00 00 	e_lwz   r6,0(r3)
+   60024:	70 ea e0 43 	e_lis   r7,20547
+   60028:	70 e9 c4 31 	e_or2i  r7,19505
+   6002c:	7c 06 38 40 	cmplw   r6,r7
+   60030:	7a 12 00 28 	e_beq   60058 <hook_entry+0x58>
+   60034:	70 c0 00 00 	e_li    r6,0
+   60038:	71 00 00 40 	e_li    r8,64
+   6003c:	1d 08 ff fc 	e_add16i r8,r8,-4
+   60040:	7c c3 41 2e 	stwx    r6,r3,r8
+   60044:	70 08 a8 00 	e_cmpl16i r8,0
+   60048:	7a 02 ff f4 	e_bne   6003c <hook_entry+0x3c>
+   6004c:	54 e3 00 00 	e_stw   r7,0(r3)
+   60050:	70 c0 03 e8 	e_li    r6,1000
+   60054:	5c c3 00 04 	e_sth   r6,4(r3)
+   60058:	50 c3 00 34 	e_lwz   r6,52(r3)
+   6005c:	1c c6 00 01 	e_add16i r6,r6,1
+   60060:	54 c3 00 34 	e_stw   r6,52(r3)
+   60064:	78 00 02 7b 	e_bl    602de <cfg_check>
+   60068:	70 c8 e0 00 	e_lis   r6,16384
+   6006c:	70 c0 c1 52 	e_or2i  r6,338
+   60070:	30 06 00 00 	e_lbz   r0,0(r6)
+   60074:	30 e6 00 01 	e_lbz   r7,1(r6)
+   60078:	74 e7 44 2f 	e_rlwinm r7,r7,8,16,23
+   6007c:	7c 00 3b 78 	or      r0,r0,r7
+   60080:	5c 03 00 06 	e_sth   r0,6(r3)
+   60084:	70 c8 e0 00 	e_lis   r6,16384
+   60088:	70 c0 c1 64 	e_or2i  r6,356
+   6008c:	30 c6 00 00 	e_lbz   r6,0(r6)
+   60090:	74 c6 06 3d 	e_rlwinm r6,r6,0,24,30
+   60094:	30 e3 00 28 	e_lbz   r7,40(r3)
+   60098:	34 c3 00 28 	e_stb   r6,40(r3)
+   6009c:	70 06 a8 3e 	e_cmpl16i r6,62
+   600a0:	7a 00 00 10 	e_bge   600b0 <hook_entry+0xb0>
+   600a4:	70 00 03 e8 	e_li    r0,1000
+   600a8:	5c 03 00 04 	e_sth   r0,4(r3)
+   600ac:	78 00 00 1a 	e_b     600c6 <hook_entry+0xc6>
+   600b0:	7a 02 00 16 	e_bne   600c6 <hook_entry+0xc6>
+   600b4:	70 07 a8 3e 	e_cmpl16i r7,62
+   600b8:	7a 00 00 0e 	e_bge   600c6 <hook_entry+0xc6>
+   600bc:	58 03 00 30 	e_lhz   r0,48(r3)
+   600c0:	20 00       	se_addi r0,1
+   600c2:	5c 03 00 30 	e_sth   r0,48(r3)
+   600c6:	70 c0 04 00 	e_li    r6,1024
+   600ca:	70 e0 e1 00 	e_lis   r7,256
+   600ce:	70 e0 c0 00 	e_or2i  r7,0
+   600d2:	71 01 e0 00 	e_lis   r8,2048
+   600d6:	71 00 c0 00 	e_or2i  r8,0
+   600da:	78 00 01 03 	e_bl    601dc <mb_poll>
+   600de:	70 09 a8 00 	e_cmpl16i r9,0
+   600e2:	7a 12 00 54 	e_beq   60136 <hook_entry+0x136>
+   600e6:	75 20 87 3f 	e_rlwinm r0,r9,16,28,31
+   600ea:	70 00 a8 05 	e_cmpl16i r0,5
+   600ee:	7a 10 00 48 	e_blt   60136 <hook_entry+0x136>
+   600f2:	75 60 46 3f 	e_rlwinm r0,r11,8,24,31
+   600f6:	34 03 00 2a 	e_stb   r0,42(r3)
+   600fa:	30 c3 00 18 	e_lbz   r6,24(r3)
+   600fe:	70 e0 00 40 	e_li    r7,64
+   60102:	70 06 a8 00 	e_cmpl16i r6,0
+   60106:	7a 12 00 08 	e_beq   6010e <hook_entry+0x10e>
+   6010a:	70 e0 00 10 	e_li    r7,16
+   6010e:	7c 00 38 40 	cmplw   r0,r7
+   60112:	70 e0 00 01 	e_li    r7,1
+   60116:	7a 00 00 08 	e_bge   6011e <hook_entry+0x11e>
+   6011a:	70 e0 00 00 	e_li    r7,0
+   6011e:	1c c3 00 10 	e_add16i r6,r3,16
+   60122:	78 00 00 f9 	e_bl    6021a <pedal_update>
+   60126:	70 07 a8 00 	e_cmpl16i r7,0
+   6012a:	7a 12 00 0c 	e_beq   60136 <hook_entry+0x136>
+   6012e:	70 e0 00 64 	e_li    r7,100
+   60132:	78 00 01 6f 	e_bl    602a0 <change_limit>
+   60136:	70 c0 04 10 	e_li    r6,1040
+   6013a:	70 e0 e2 00 	e_lis   r7,512
+   6013e:	70 e0 c0 00 	e_or2i  r7,0
+   60142:	71 01 e6 50 	e_lis   r8,3664
+   60146:	71 00 c0 00 	e_or2i  r8,0
+   6014a:	78 00 00 93 	e_bl    601dc <mb_poll>
+   6014e:	70 09 a8 00 	e_cmpl16i r9,0
+   60152:	7a 12 00 2c 	e_beq   6017e <hook_entry+0x17e>
+   60156:	75 20 87 3f 	e_rlwinm r0,r9,16,28,31
+   6015a:	70 00 a8 07 	e_cmpl16i r0,7
+   6015e:	7a 10 00 20 	e_blt   6017e <hook_entry+0x17e>
+   60162:	75 67 8f ff 	e_rlwinm r7,r11,17,31,31
+   60166:	1c c3 00 1c 	e_add16i r6,r3,28
+   6016a:	78 00 00 b1 	e_bl    6021a <pedal_update>
+   6016e:	70 07 a8 00 	e_cmpl16i r7,0
+   60172:	7a 12 00 0c 	e_beq   6017e <hook_entry+0x17e>
+   60176:	70 ff 7f 9c 	e_li    r7,-100
+   6017a:	78 00 01 27 	e_bl    602a0 <change_limit>
+   6017e:	1c c3 00 10 	e_add16i r6,r3,16
+   60182:	78 00 00 f5 	e_bl    60276 <pedal_timeout>
+   60186:	1c c3 00 1c 	e_add16i r6,r3,28
+   6018a:	78 00 00 ed 	e_bl    60276 <pedal_timeout>
+   6018e:	7d 60 00 a6 	mfmsr   r11
+   60192:	7c 00 01 46 	wrteei  0
+   60196:	70 c8 e0 00 	e_lis   r6,16384
+   6019a:	70 d5 c2 e0 	e_or2i  r6,43744
+   6019e:	58 e6 00 00 	e_lhz   r7,0(r6)
+   601a2:	59 03 00 04 	e_lhz   r8,4(r3)
+   601a6:	7c 07 40 40 	cmplw   r7,r8
+   601aa:	7a 01 00 1e 	e_ble   601c8 <hook_entry+0x1c8>
+   601ae:	5d 06 00 00 	e_sth   r8,0(r6)
+   601b2:	7d 60 01 06 	wrtee   r11
+   601b6:	5c e3 00 38 	e_sth   r7,56(r3)
+   601ba:	58 03 00 2e 	e_lhz   r0,46(r3)
+   601be:	20 00       	se_addi r0,1
+   601c0:	5c 03 00 2e 	e_sth   r0,46(r3)
+   601c4:	78 00 00 0c 	e_b     601d0 <hook_entry+0x1d0>
+   601c8:	7d 60 01 06 	wrtee   r11
+   601cc:	5c e3 00 38 	e_sth   r7,56(r3)
+   601d0:	7d 88 03 a6 	mtlr    r12
+   601d4:	70 e8 e0 00 	e_lis   r7,16384
+   601d8:	79 fa 98 6a 	e_b     9a42 <HOOK_RETURN>
+
+000601dc <mb_poll>:
+   601dc:	71 20 00 00 	e_li    r9,0
+   601e0:	50 04 00 2c 	e_lwz   r0,44(r4)
+   601e4:	7c 00 38 39 	and.    r0,r0,r7
+   601e8:	7a 12 00 30 	e_beq   60218 <mb_poll+0x3c>
+   601ec:	7d 44 32 14 	add     r10,r4,r6
+   601f0:	51 2a 00 00 	e_lwz   r9,0(r10)
+   601f4:	50 0a 00 04 	e_lwz   r0,4(r10)
+   601f8:	51 6a 00 0c 	e_lwz   r11,12(r10)
+   601fc:	51 4a 00 08 	e_lwz   r10,8(r10)
+   60200:	54 e4 00 2c 	e_stw   r7,44(r4)
+   60204:	74 00 00 db 	e_rlwinm r0,r0,0,3,13
+   60208:	7c 00 40 40 	cmplw   r0,r8
+   6020c:	50 04 00 08 	e_lwz   r0,8(r4)
+   60210:	7a 12 00 08 	e_beq   60218 <mb_poll+0x3c>
+   60214:	71 20 00 00 	e_li    r9,0
+   60218:	00 04       	se_blr
+
+0006021a <pedal_update>:
+   6021a:	54 a6 00 04 	e_stw   r5,4(r6)
+   6021e:	70 00 00 01 	e_li    r0,1
+   60222:	34 06 00 09 	e_stb   r0,9(r6)
+   60226:	31 06 00 08 	e_lbz   r8,8(r6)
+   6022a:	70 07 a8 00 	e_cmpl16i r7,0
+   6022e:	7a 12 00 1a 	e_beq   60248 <pedal_update+0x2e>
+   60232:	70 e0 00 00 	e_li    r7,0
+   60236:	70 08 a8 00 	e_cmpl16i r8,0
+   6023a:	7a 02 00 0c 	e_bne   60246 <pedal_update+0x2c>
+   6023e:	34 06 00 08 	e_stb   r0,8(r6)
+   60242:	54 a6 00 00 	e_stw   r5,0(r6)
+   60246:	00 04       	se_blr
+   60248:	70 08 a8 00 	e_cmpl16i r8,0
+   6024c:	7a 12 ff fa 	e_beq   60246 <pedal_update+0x2c>
+   60250:	34 e6 00 08 	e_stb   r7,8(r6)
+   60254:	51 06 00 00 	e_lwz   r8,0(r6)
+   60258:	7d 08 28 50 	subf    r8,r8,r5
+   6025c:	70 08 ab e8 	e_cmpl16i r8,1000
+   60260:	7a 11 ff e6 	e_bgt   60246 <pedal_update+0x2c>
+   60264:	59 06 00 0a 	e_lhz   r8,10(r6)
+   60268:	1d 08 00 01 	e_add16i r8,r8,1
+   6026c:	5d 06 00 0a 	e_sth   r8,10(r6)
+   60270:	70 e0 00 01 	e_li    r7,1
+   60274:	00 04       	se_blr
+
+00060276 <pedal_timeout>:
+   60276:	30 06 00 09 	e_lbz   r0,9(r6)
+   6027a:	70 00 a8 00 	e_cmpl16i r0,0
+   6027e:	7a 12 00 20 	e_beq   6029e <pedal_timeout+0x28>
+   60282:	50 06 00 04 	e_lwz   r0,4(r6)
+   60286:	7c 00 28 50 	subf    r0,r0,r5
+   6028a:	70 00 a9 f4 	e_cmpl16i r0,500
+   6028e:	7a 01 00 10 	e_ble   6029e <pedal_timeout+0x28>
+   60292:	70 00 00 00 	e_li    r0,0
+   60296:	34 06 00 09 	e_stb   r0,9(r6)
+   6029a:	34 06 00 08 	e_stb   r0,8(r6)
+   6029e:	00 04       	se_blr
+
+000602a0 <change_limit>:
+   602a0:	31 03 00 28 	e_lbz   r8,40(r3)
+   602a4:	70 08 a8 3e 	e_cmpl16i r8,62
+   602a8:	7a 02 00 2a 	e_bne   602d2 <change_limit+0x32>
+   602ac:	59 03 00 06 	e_lhz   r8,6(r3)
+   602b0:	7d 08 3a 14 	add     r8,r8,r7
+   602b4:	70 08 99 2c 	e_cmp16i r8,300
+   602b8:	7a 00 00 08 	e_bge   602c0 <change_limit+0x20>
+   602bc:	71 00 01 2c 	e_li    r8,300
+   602c0:	70 08 9f d0 	e_cmp16i r8,2000
+   602c4:	7a 01 00 08 	e_ble   602cc <change_limit+0x2c>
+   602c8:	71 00 07 d0 	e_li    r8,2000
+   602cc:	5d 03 00 04 	e_sth   r8,4(r3)
+   602d0:	00 04       	se_blr
+   602d2:	58 03 00 2c 	e_lhz   r0,44(r3)
+   602d6:	20 00       	se_addi r0,1
+   602d8:	5c 03 00 2c 	e_sth   r0,44(r3)
+   602dc:	00 04       	se_blr
+
+000602de <cfg_check>:
+   602de:	50 04 04 00 	e_lwz   r0,1024(r4)
+   602e2:	74 00 47 3f 	e_rlwinm r0,r0,8,28,31
+   602e6:	70 00 a8 00 	e_cmpl16i r0,0
+   602ea:	7a 12 00 16 	e_beq   60300 <cfg_check+0x22>
+   602ee:	50 04 04 10 	e_lwz   r0,1040(r4)
+   602f2:	74 00 47 3f 	e_rlwinm r0,r0,8,28,31
+   602f6:	70 00 a8 00 	e_cmpl16i r0,0
+   602fa:	7a 12 00 06 	e_beq   60300 <cfg_check+0x22>
+   602fe:	00 04       	se_blr
+   60300:	50 03 00 0c 	e_lwz   r0,12(r3)
+   60304:	7c 00 28 50 	subf    r0,r0,r5
+   60308:	70 00 ab e8 	e_cmpl16i r0,1000
+   6030c:	7a 10 01 7c 	e_blt   60488 <cfg_check+0x1aa>
+   60310:	54 a3 00 0c 	e_stw   r5,12(r3)
+   60314:	51 04 00 00 	e_lwz   r8,0(r4)
+   60318:	71 31 e1 00 	e_lis   r9,35072
+   6031c:	71 20 c0 00 	e_or2i  r9,0
+   60320:	7d 00 48 39 	and.    r0,r8,r9
+   60324:	7a 12 00 12 	e_beq   60336 <cfg_check+0x58>
+   60328:	30 03 00 2b 	e_lbz   r0,43(r3)
+   6032c:	70 00 c0 01 	e_or2i  r0,1
+   60330:	34 03 00 2b 	e_stb   r0,43(r3)
+   60334:	00 04       	se_blr
+   60336:	71 20 e0 01 	e_lis   r9,1
+   6033a:	71 20 c0 00 	e_or2i  r9,0
+   6033e:	7d 00 48 39 	and.    r0,r8,r9
+   60342:	7a 02 00 10 	e_bne   60352 <cfg_check+0x74>
+   60346:	30 03 00 2b 	e_lbz   r0,43(r3)
+   6034a:	70 00 c0 08 	e_or2i  r0,8
+   6034e:	34 03 00 2b 	e_stb   r0,43(r3)
+   60352:	7d 60 00 a6 	mfmsr   r11
+   60356:	7c 00 01 46 	wrteei  0
+   6035a:	71 2a e0 00 	e_lis   r9,20480
+   6035e:	71 20 c0 00 	e_or2i  r9,0
+   60362:	7d 00 4b 78 	or      r0,r8,r9
+   60366:	54 04 00 00 	e_stw   r0,0(r4)
+   6036a:	7c 00 06 ac 	mbar
+   6036e:	71 40 e0 00 	e_lis   r10,0
+   60372:	71 44 c7 10 	e_or2i  r10,10000
+   60376:	71 20 e1 00 	e_lis   r9,256
+   6037a:	71 20 c0 00 	e_or2i  r9,0
+   6037e:	50 04 00 00 	e_lwz   r0,0(r4)
+   60382:	7c 00 48 39 	and.    r0,r0,r9
+   60386:	7a 02 00 20 	e_bne   603a6 <cfg_check+0xc8>
+   6038a:	1d 4a ff ff 	e_add16i r10,r10,-1
+   6038e:	70 0a a8 00 	e_cmpl16i r10,0
+   60392:	7a 02 ff ec 	e_bne   6037e <cfg_check+0xa0>
+   60396:	30 03 00 2b 	e_lbz   r0,43(r3)
+   6039a:	70 00 c0 02 	e_or2i  r0,2
+   6039e:	34 03 00 2b 	e_stb   r0,43(r3)
+   603a2:	78 00 00 86 	e_b     60428 <cfg_check+0x14a>
+   603a6:	50 04 00 00 	e_lwz   r0,0(r4)
+   603aa:	74 09 06 bf 	e_clrlwi r9,r0,26
+   603ae:	70 09 a8 39 	e_cmpl16i r9,57
+   603b2:	7a 00 00 1c 	e_bge   603ce <cfg_check+0xf0>
+   603b6:	74 00 00 33 	e_clrrwi r0,r0,6
+   603ba:	70 00 c0 39 	e_or2i  r0,57
+   603be:	54 04 00 00 	e_stw   r0,0(r4)
+   603c2:	30 03 00 2b 	e_lbz   r0,43(r3)
+   603c6:	70 00 c0 10 	e_or2i  r0,16
+   603ca:	34 03 00 2b 	e_stb   r0,43(r3)
+   603ce:	70 00 00 00 	e_li    r0,0
+   603d2:	71 20 e4 00 	e_lis   r9,1024
+   603d6:	71 20 c0 00 	e_or2i  r9,0
+   603da:	71 43 e7 fc 	e_lis   r10,8188
+   603de:	71 40 c0 00 	e_or2i  r10,0
+   603e2:	54 04 04 00 	e_stw   r0,1024(r4)
+   603e6:	70 e1 e0 00 	e_lis   r7,2048
+   603ea:	70 e0 c0 00 	e_or2i  r7,0
+   603ee:	54 e4 04 04 	e_stw   r7,1028(r4)
+   603f2:	55 44 09 60 	e_stw   r10,2400(r4)
+   603f6:	55 24 04 00 	e_stw   r9,1024(r4)
+   603fa:	54 04 04 10 	e_stw   r0,1040(r4)
+   603fe:	70 e1 e6 50 	e_lis   r7,3664
+   60402:	70 e0 c0 00 	e_or2i  r7,0
+   60406:	54 e4 04 14 	e_stw   r7,1044(r4)
+   6040a:	55 44 09 64 	e_stw   r10,2404(r4)
+   6040e:	55 24 04 10 	e_stw   r9,1040(r4)
+   60412:	71 20 e3 00 	e_lis   r9,768
+   60416:	71 20 c0 00 	e_or2i  r9,0
+   6041a:	55 24 00 2c 	e_stw   r9,44(r4)
+   6041e:	58 03 00 32 	e_lhz   r0,50(r3)
+   60422:	20 00       	se_addi r0,1
+   60424:	5c 03 00 32 	e_sth   r0,50(r3)
+   60428:	50 04 00 00 	e_lwz   r0,0(r4)
+   6042c:	71 2a e0 00 	e_lis   r9,20480
+   60430:	71 20 c0 00 	e_or2i  r9,0
+   60434:	7c 00 48 78 	andc    r0,r0,r9
+   60438:	71 28 e0 00 	e_lis   r9,16384
+   6043c:	71 20 c0 00 	e_or2i  r9,0
+   60440:	7d 0a 48 38 	and     r10,r8,r9
+   60444:	7c 00 53 78 	or      r0,r0,r10
+   60448:	54 04 00 00 	e_stw   r0,0(r4)
+   6044c:	7c 00 06 ac 	mbar
+   60450:	71 40 e0 00 	e_lis   r10,0
+   60454:	71 44 c7 10 	e_or2i  r10,10000
+   60458:	71 20 e1 00 	e_lis   r9,256
+   6045c:	71 20 c0 00 	e_or2i  r9,0
+   60460:	50 04 00 00 	e_lwz   r0,0(r4)
+   60464:	7c 00 48 39 	and.    r0,r0,r9
+   60468:	7a 12 00 1c 	e_beq   60484 <cfg_check+0x1a6>
+   6046c:	1d 4a ff ff 	e_add16i r10,r10,-1
+   60470:	70 0a a8 00 	e_cmpl16i r10,0
+   60474:	7a 02 ff ec 	e_bne   60460 <cfg_check+0x182>
+   60478:	30 03 00 2b 	e_lbz   r0,43(r3)
+   6047c:	70 00 c0 04 	e_or2i  r0,4
+   60480:	34 03 00 2b 	e_stb   r0,43(r3)
+   60484:	7d 60 01 06 	wrtee   r11
+   60488:	00 04       	se_blr
