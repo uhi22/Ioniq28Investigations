@@ -27,7 +27,7 @@ Data flash (EEPROM emulation) and shadow flash are not touched. The device is no
 | a finalized image **crashes** at start-up (CCM silent, no 0x5E* frames, no answer on 0x733) | the bootloader sees a valid marker and starts the application at once, which crashes and resets again. There is no CAN window | **JTAG**, see below |
 
 The last row is the only case that needs JTAG. With the published hook it is not expected: the
-code was simulated (26 checks, including exit state and memory writes), and the identical image
+code was simulated (30 checks, including exit state and memory writes), and the identical image
 ran on the bench over full charging sessions. Signs that you are in this case: after the flash,
 the CCM sends no cyclic frames (0x5E5, 0x5E9, …) and does not answer `3E 00` on 0x733, neither
 after `flash.py`'s final reset nor after a power cycle.

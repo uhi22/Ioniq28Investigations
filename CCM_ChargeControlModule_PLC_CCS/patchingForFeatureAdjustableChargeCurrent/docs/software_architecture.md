@@ -52,7 +52,7 @@ The 10 ms charging runnable at 0x34B6C calls, in this order, `0x9444, 0x93E0, 0x
 | What | Address | Size |
 |---|---|---|
 | jump | 0x9A3E | 4 bytes (replaces one instruction) |
-| hook | 0x60000 .. 0x60489 | 1162 bytes, in flash sector 7, which the original firmware leaves erased (0xFF) |
+| hook | 0x60000 .. 0x60529 | 1322 bytes, in flash sector 7, which the original firmware leaves erased (0xFF) |
 | application CRC | 0x801C | 2 bytes, recomputed |
 
 At finalize, the bootloader accepts an application only if a CRC-16/MODBUS over the segment table
@@ -86,7 +86,7 @@ Therefore all pedal actions depend on progress = 0x3E.
 | Output | Where | When |
 |---|---|---|
 | **reduced target current** | RAM 0x4000_AAE0 (BE16, 0.1 A) → *EVTargetCurrent* of the DIN 70121 **CurrentDemandReq** | every 10 ms in which target > limit |
-| FlexCAN mailbox setup | MCR (freeze/halt, MAXMB raised to 57), MB 56/57 control/ID words, RXIMR 56/57 (0xFFFC_0960..0967) | once after power-up (≥ 1 s), again only if the app re-initialises FlexCAN |
+| FlexCAN mailbox setup | MCR (freeze/halt, MAXMB raised to 57), control word of MB 14..63 (set inactive), MB 56/57 control/ID words, RXIMR 56/57 (0xFFFC_0960..0967) | once after power-up (≥ 1 s), again only if the mailboxes are no longer set up as the hook's own (e.g. the app re-initialised FlexCAN) |
 | Rx acknowledge | IFLAG2 bits 24/25; reading TIMER unlocks the mailbox | after each received pedal frame |
 | state / diagnostics | RAM 0x4000_E000, 64 bytes (§7) | every call |
 | CPU registers | r0, r3..r12, CR0 changed; r7 = 0x4000_0000 on exit (as the displaced instruction leaves it); LR restored; MSR[EE] restored | every call |
@@ -118,13 +118,20 @@ The patch adds its own mailboxes:
   1. waits until 1 s after power-up, so the application has finished its CAN init;
   2. disables interrupts (MSR[EE] = 0);
   3. requests freeze (MCR.FRZ|HALT) and waits for FRZ_ACK, with a timeout;
-  4. raises MAXMB to 57 if needed (the application uses 13);
+  4. if MAXMB is below 57 (the application uses 13): sets the control word of every mailbox
+     above MAXMB to INACTIVE, then raises MAXMB to 57. After a power-up these mailboxes hold
+     random data (bench: codes 8 and 7, never INACTIVE); without this step they would come into
+     range with random transmit or receive setups;
   5. for each mailbox: CS = INACTIVE, ID = id<<18, RXIMR = 0x1FFC_0000 (exact match), CS = EMPTY;
   6. clears the IFLAG2 bits, leaves freeze (restores MCR.FRZ as it was) and restores MSR[EE].
 
   The bus is paused for at most one frame time, normally once per power cycle.
-- If one of the two mailboxes is found INACTIVE (e.g. the application re-initialised FlexCAN after
-  a bus-off), the setup is repeated, at most once per second.
+- Every 10 ms the hook checks that the setup is still its own: MAXMB ≥ 57, and both mailboxes
+  hold a receive code (EMPTY, FULL or OVERRUN) with the hook's ID. Otherwise (power-up, or the
+  application re-initialised FlexCAN after a bus-off) the setup is repeated, at most once per
+  second. Reading TIMER afterwards unlocks the mailbox whose control word was read.
+  The first published version only tested for INACTIVE, so after a real power-up it never set
+  up its mailboxes (fixed 2026-12-09).
 - Reading a mailbox: IFLAG2 bit set → read CS (locks the MB), ID and data → write the IFLAG2 bit
   → read TIMER (unlocks) → ignore if the ID does not match.
 
@@ -236,7 +243,7 @@ binutils with PowerPC VLE support (`powerpc-linux-gnu-as -mvle`, e.g. Ubuntu's
 ```
 as -mvle -mregnames -o hook.o hook_limiter.S        # hook_common.inc and params.inc alongside
 ld -T hook.ld -o hook.elf hook.o
-objcopy -O binary -j .hook  hook.elf hook.bin       # -> 1162 bytes at 0x60000
+objcopy -O binary -j .hook  hook.elf hook.bin       # -> 1322 bytes at 0x60000
 objcopy -O binary -j .tramp hook.elf tramp.bin      # -> 78 05 65 C2 at 0x9A3E
 ```
 

@@ -333,21 +333,41 @@ change_limit:
         COUNT16 S_NIGN
         se_blr
 
-# cfg_check: if one of our MBs is INACTIVE (reset, or the app re-initialised FlexCAN),
-#            configure both in freeze mode. At most one attempt per CFG_RETRY ms, and
-#            not before CFG_RETRY ms after reset (lets the app finish its CAN init).
-#            uses r0, r7..r11; r11 = saved MSR between wrteei 0 and wrtee r11
+# cfg_check: configure both MBs in freeze mode unless they are set up as ours: MCR.MAXMB
+#            reaches them, CODE is an Rx code (EMPTY/FULL/OVERRUN, busy bit ignored) and
+#            the ID is ours. After a power-on reset the MB RAM holds random data (bench
+#            2026-12-09: CODE 8 and 7, never INACTIVE), and an app re-init of FlexCAN may
+#            reset MAXMB or the MBs. At most one attempt per CFG_RETRY ms, and not before
+#            CFG_RETRY ms after reset (lets the app finish its CAN init).
+#            uses r0, r6..r11; r11 = saved MSR between wrteei 0 and wrtee r11
+        .macro MB_OURS off, idw, fail   # -> fail unless the MB is our armed Rx MB; uses r0, r7
+        e_lwz   r0, \off(r4)           # CS (locks the MB; TIMER read below unlocks)
+        e_rlwinm r0, r0, 8, 28, 30      # CODE & 0xE
+        e_cmpl16i r0, 2                 # FULL
+        e_beq   1f
+        e_cmpl16i r0, 4                 # EMPTY
+        e_beq   1f
+        e_cmpl16i r0, 6                 # OVERRUN
+        e_bne   \fail
+1:      e_lwz   r0, \off+4(r4)
+        LI32    r7, 0x1FFC0000          # standard ID field
+        and     r0, r0, r7
+        LI32    r7, \idw
+        cmplw   r0, r7
+        e_bne   \fail
+        .endm
+
 cfg_check:
-        e_lwz   r0, OFF_MB_ACC(r4)
-        e_rlwinm r0, r0, 8, 28, 31      # CODE
-        e_cmpl16i r0, 0
-        e_beq   .Lcfg_need
-        e_lwz   r0, OFF_MB_BRK(r4)
-        e_rlwinm r0, r0, 8, 28, 31
-        e_cmpl16i r0, 0
-        e_beq   .Lcfg_need
+        e_lwz   r0, MCR(r4)
+        e_rlwinm r0, r0, 0, 26, 31      # MAXMB
+        e_cmpl16i r0, MB_MAXIDX
+        e_blt   .Lcfg_need
+        MB_OURS OFF_MB_ACC, IDW_ACC, .Lcfg_need
+        MB_OURS OFF_MB_BRK, IDW_BRK, .Lcfg_need
+        e_lwz   r0, TIMER(r4)           # unlock the MB whose CS was read last
         se_blr
 .Lcfg_need:
+        e_lwz   r0, TIMER(r4)           # unlock
         e_lwz   r0, S_TCFG(r3)
         subf    r0, r0, r5
         e_cmpl16i r0, CFG_RETRY
@@ -387,6 +407,21 @@ cfg_check:
         e_rlwinm r9, r0, 0, 26, 31      # MAXMB
         e_cmpl16i r9, MB_MAXIDX
         e_bge   .Lcfg_maxmb_ok
+        # The MBs above MAXMB are outside the app's range and may hold power-up garbage
+        # (Tx codes would transmit, Rx codes would take frames, IMASK2 has bits set): make
+        # MAXMB+1..MB_LAST INACTIVE before they come into range. Ours are set up below.
+        e_add16i r7, r9, 1
+        e_li    r6, 0
+.Lcfg_clr:
+        e_cmpl16i r7, MB_LAST
+        e_bgt   .Lcfg_clr_done
+        e_rlwinm r10, r7, 4, 0, 27      # n * 16
+        add     r10, r10, r4
+        e_stw   r6, 0x80(r10)           # CS: CODE = INACTIVE
+        e_add16i r7, r7, 1
+        e_b     .Lcfg_clr
+.Lcfg_clr_done:
+        e_lwz   r0, MCR(r4)
         e_rlwinm r0, r0, 0, 0, 25
         e_or2i  r0, MB_MAXIDX
         e_stw   r0, MCR(r4)

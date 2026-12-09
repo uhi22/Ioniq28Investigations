@@ -18,6 +18,7 @@
         .set CFG_RETRY, 0x3E8
         .set FRZ_LOOPS, 0x2710
         .set MB_MAXIDX, 0x39
+        .set MB_LAST, 0x3F
         .set BIT_ALL, 0x3000000
         .set PROG_ADDR, 0x40000164
         .set PRES_ADDR, 0x40000152

@@ -14,6 +14,16 @@ the normal process.
 > charger**. Updates may follow, depending on the results of the field tests. Use it at your own
 > risk; read [Safety and recovery](#safety-and-recovery) first.
 
+> **Update 2026-12-09: please re-flash if you used the first version (hook of 1162 bytes).**
+> After a real power-up, that version never set up its pedal mailboxes: the CAN controller's
+> mailbox memory holds random data after power-on, and the first version only reacted to an
+> "inactive" mailbox. The pedals then did nothing and the limit stayed at 100 A. The bench tests
+> had always run after a flash or a debugger reset, where that memory was already clean. The
+> current hook (1322 bytes) checks that the mailboxes really are set up as its own, and first
+> switches off all unused mailboxes above the application's range. To update: run `patch.py`
+> again on your **original** read-out (`my_ccm_original.bin`) and flash the result with
+> `flash.py`. `patch.py` refuses an already patched read-out.
+
 ## What the feature does
 
 The idea comes from [ioniq-chargepower-reducer](https://github.com/uhi22/ioniq-chargepower-reducer),
@@ -65,10 +75,10 @@ the version; it contains none of the vendor's firmware.
 | [`patch.py`](patch.py) | adds the patch to your read-out: checks the version, writes the jump and the hook, recomputes the application CRC. Offline, no CAN. |
 | [`flash.py`](flash.py) | flashes an image (patched or your original) over CAN (~3 min). Dry run by default. |
 | [`ccmcan.py`](ccmcan.py) | shared helpers: ISO-TP, UDS, the bootloader's seed→key algorithm, image CRC and checks |
-| [`hook/hook_limiter.bin`](hook/hook_limiter.bin) | **the patch as bytes** (1162 bytes, placed at 0x60000) |
+| [`hook/hook_limiter.bin`](hook/hook_limiter.bin) | **the patch as bytes** (1322 bytes, placed at 0x60000) |
 | [`hook/hook_limiter.S`](hook/hook_limiter.S), [`hook_common.inc`](hook/hook_common.inc), [`params.inc`](hook/params.inc) | the assembly source the bytes were built from, for information (PowerPC VLE) |
 | [`hook/hook_limiter.lst`](hook/hook_limiter.lst) | disassembly of the hook |
-| [`hook/simulate.py`](hook/simulate.py) | runs the hook's machine code in a CPU/FlexCAN/RAM model; 26 checks |
+| [`hook/simulate.py`](hook/simulate.py) | runs the hook's machine code in a CPU/FlexCAN/RAM model; 30 checks |
 | [`docs/software_architecture.md`](docs/software_architecture.md) | **how the patch interacts with the original firmware**: hook point, signals in/out, timing, RAM, CAN mailboxes |
 | [`docs/can_bootloader.md`](docs/can_bootloader.md) | the bootloader services used by the scripts: read-out, seed/key, flash sequence, image acceptance |
 | [`docs/recovery.md`](docs/recovery.md) | what can go wrong and how to get back, including JTAG |
@@ -160,8 +170,8 @@ The CCM application calls its DIN 70121 charging state machine every 10 ms, also
 charging. The patch replaces the first instruction of that state machine with a jump to the hook
 at 0x60000, in a code-flash area that the original firmware leaves empty. Each time, the hook:
 
-1. sets up two spare CAN receive mailboxes for the pedal frames, once after power-up
-   (the original firmware filters these frames out),
+1. sets up two spare CAN receive mailboxes for the pedal frames, once after power-up, and again
+   if they are not found as its own (the original firmware filters these frames out),
 2. reads the pedal frames and detects taps,
 3. reads the charging progress and the present current from the CCM's own transmit buffers,
 4. computes the limit,
@@ -187,6 +197,17 @@ simulated charger with a simulated car requesting 80 A:
 
 Of 246 CurrentDemandReq messages, none carried an unreduced value after a tap. The read-out was
 bench-tested too: 768 KiB in 182 s, byte-identical to the image flashed before.
+
+The current version (1322 bytes) was tested after a real power-up of the bench CCM, with the
+pedal frames at the car's rates (0x200 every 10 ms, 0x394 every 20 ms) and extra bus load:
+
+- a 25-minute CurrentDemand phase with 99 random taps and long presses and a vehicle request
+  changing between 20 and 150 A: none of 10341 CurrentDemandReq messages was above the limit or
+  above the car's own request, and the patch ran in every 10 ms cycle;
+- a scripted test: both pedals at once, very short taps (25 ms), fast tap series, taps down to
+  the 30 A minimum, pedal frames missing for up to 60 s (the limit is kept; a press during which
+  the frames stop for more than 0.5 s is ignored);
+- three sessions in a row: each one starts at 100 A again.
 
 **Not tested yet** (field test pending):
 

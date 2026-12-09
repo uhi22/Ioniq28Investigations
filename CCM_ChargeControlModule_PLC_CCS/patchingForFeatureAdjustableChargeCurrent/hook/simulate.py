@@ -21,6 +21,7 @@ simulation uses the real instruction, which is exactly what the patched firmware
   python simulate.py
 """
 import os
+import random
 import re
 import sys
 
@@ -63,12 +64,17 @@ def mask(mb, me):  # IBM bit numbering
 
 
 class FlexCAN:
-    def __init__(self, base, mcr=0x0001003F):
+    def __init__(self, base, mcr=0x0001000D, garbage=None):
         self.base = base
-        self.mcr = mcr | 0x00020000           # SRX_DIS as the application leaves it
+        self.mcr = mcr | 0x00020000           # as the application leaves it: MAXMB 13, SRX_DIS
         self.iflag2 = 0
         self.mem = bytearray(0x1000)
+        if garbage is not None:               # power-on: mailbox RAM and RXIMR hold random data
+            rng = random.Random(garbage)
+            self.mem[0x80:0x480] = bytes(rng.getrandbits(8) for _ in range(0x400))
+            self.mem[0x880:0x980] = bytes(rng.getrandbits(8) for _ in range(0x100))
         self.frozen_ok = True
+        self.locked = None                    # mailbox locked by a CS read, until a TIMER read
 
     def owns(self, a):
         return self.base <= a < self.base + 0x1000
@@ -78,7 +84,10 @@ class FlexCAN:
         if o == 0x00:
             return self.mcr
         if o == 0x08:
+            self.locked = None
             return 0x1234
+        if 0x80 <= o < 0x480 and (o - 0x80) % 16 == 0:
+            self.locked = (o - 0x80) // 16
         if o == 0x2C:
             return self.iflag2
         return int.from_bytes(self.mem[o:o + 4], "big")
@@ -96,6 +105,11 @@ class FlexCAN:
         if 0x880 <= o < 0x980 and not (self.mcr & 0x01000000):
             return
         self.mem[o:o + 4] = v.to_bytes(4, "big")
+
+    def active_foreign(self, own, app_maxmb):
+        """Mailboxes in the MAXMB range that are neither the application's nor ours, not INACTIVE."""
+        return [n for n in range(app_maxmb + 1, (self.mcr & 0x3F) + 1)
+                if n not in own and (self.mb(n)[0] >> 24) & 0xF]
 
     def mb(self, n):
         o = 0x80 + n * 16
@@ -247,18 +261,21 @@ class Cpu:
 
 
 class Bench:
-    def __init__(self, mcr=0x0001003F):
+    def __init__(self, mcr=0x0001000D, garbage=None):
         self.p = PARAMS
         self.hook = HOOK_ADDR
         lst = open(os.path.join(HERE, "hook_limiter.lst")).read()
         p = self.p
         self.mbs = [(p[f"OFF_MB_{n}"] - 0x80) // 16 for n in ("ACC", "BRK")]
-        self.can = FlexCAN(p["CANB"], mcr=mcr)
+        self.can = FlexCAN(p["CANB"], mcr=mcr, garbage=garbage)
+        self.app_maxmb = mcr & 0x3F
         allowed = (set(range(p["STATE"], p["STATE"] + 64)) | set(range(p["CANB"], p["CANB"] + 4))
                    | set(range(p["CANB"] + 0x2C, p["CANB"] + 0x30)))
         for n in self.mbs:
             allowed |= set(range(p["CANB"] + 0x80 + n * 16, p["CANB"] + 0x90 + n * 16))
             allowed |= set(range(p["CANB"] + 0x880 + n * 4, p["CANB"] + 0x884 + n * 4))
+        for n in range(self.app_maxmb + 1, 64):   # control words of the mailboxes above the app's
+            allowed |= set(range(p["CANB"] + 0x80 + n * 16, p["CANB"] + 0x84 + n * 16))
         if p.get("TGT_ADDR"):
             allowed |= {p["TGT_ADDR"], p["TGT_ADDR"] + 1}
         allowed = frozenset(a & M32 for a in allowed)
@@ -284,6 +301,11 @@ class Bench:
                 raise SimError("LR not restored")
             if not c.msr & EE:
                 raise SimError("MSR[EE] not restored")
+            if self.can.locked is not None:
+                raise SimError(f"MB{self.can.locked} left locked at exit (CS read without TIMER read)")
+            if self.can.active_foreign(self.mbs, self.app_maxmb):
+                raise SimError(f"MBs {self.can.active_foreign(self.mbs, self.app_maxmb)} active in the "
+                               "MAXMB range but neither the application's nor ours")
             self.now += 10
 
     def txbuf(self, progress, present):
@@ -403,6 +425,32 @@ def selftest():
         b.can.mem[0x80 + n * 16:0x84 + n * 16] = bytes(4)
     run_ms(b, 1100, progress=0x02, present=0)
     check("MBs re-configured after an application CAN re-init", b.st(50, 2) == 2)
+
+    b.can.mcr = (b.can.mcr & ~0x3F) | 0x0D    # the application re-inits FlexCAN: MAXMB back to 13
+    run_ms(b, 1100, progress=0x02, present=0)
+    check("MBs re-configured when MAXMB no longer reaches them", b.st(50, 2) == 3
+          and (b.can.mcr & 0x3F) == max(b.mbs))
+    n = b.mbs[1]                              # a foreign ID in one of our mailboxes
+    b.can.mem[0x84 + n * 16:0x88 + n * 16] = (0x123 << 18).to_bytes(4, "big")
+    run_ms(b, 1100, progress=0x02, present=0)
+    check("mailbox with a foreign ID re-configured", b.st(50, 2) == 4 and b.can.mb(n)[1] == 0x394 << 18)
+    ncfg = b.st(50, 2)
+    run_ms(b, 3000, progress=0x02, present=0)
+    check("no re-configuration while the mailboxes are ours", b.st(50, 2) == ncfg)
+
+    for seed in range(20):                    # power-on: random mailbox RAM
+        g = Bench(garbage=seed)
+        run_ms(g, 1100)
+        if g.st(50, 2) != 1:
+            break
+        run_ms(g, 300, progress=0x3E, present=700)
+        run_ms(g, 200, progress=0x3E, present=700, brake=True)
+        run_ms(g, 200, progress=0x3E, present=700)
+        if g.limit != 700 - step:
+            break
+    check("power-up with random mailbox RAM (20 seeds): set up once, other mailboxes INACTIVE, "
+          "brake tap acts", g.st(50, 2) == 1 and g.limit == 700 - step
+          and all((g.can.mb(i)[0] >> 24) & 0xF == 0 for i in range(g.app_maxmb + 1, 64) if i not in g.mbs))
 
     b2 = Bench(mcr=0x0001000F)
     run_ms(b2, 1100)
