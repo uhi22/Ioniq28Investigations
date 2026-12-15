@@ -9,10 +9,10 @@ The tools here read the CCM's code flash over CAN, add the patch to that read-ou
 result back over CAN. Everything goes through the CCM's own bootloader. No JTAG is needed for
 the normal process.
 
-> **Status: bench-tested only.** The patch has run on a bench CCM against a simulated charger
-> ([pyPLC](https://github.com/uhi22/pyPLC)). It has **not yet been tested in a car at a real
-> charger**. Updates may follow, depending on the results of the field tests. Use it at your own
-> risk; read [Safety and recovery](#safety-and-recovery) first.
+> **Status: tested in a car at a real charger, works.** The patch was first tested on a bench
+> CCM against a simulated charger ([pyPLC](https://github.com/uhi22/pyPLC)), then in a car at a
+> real charger. So far this is one car and one firmware version. Use it at your own risk; read
+> [Safety and recovery](#safety-and-recovery) first.
 
 > **Update 2026-12-09: please re-flash if you used the first version (hook of 1162 bytes).**
 > After a real power-up, that version never set up its pedal mailboxes: the CAN controller's
@@ -248,14 +248,15 @@ pedal frames at the car's rates (0x200 every 10 ms, 0x394 every 20 ms) and extra
   the frames stop for more than 0.5 s is ignored);
 - three sessions in a row: each one starts at 100 A again.
 
-**In the car (2026-12-15), at the OBD connector:** the GUI and the scripts read out the CCM
-and flashed it (the same limiter image it already had), then read the flashed area back:
-identical. This tested the tools, not yet the charging.
+**In the car (2026-12-15), at the OBD connector:** read-out, patch and flash work. With the GUI:
+test connection, read-out (6 min), patch and flash dry run. The real flash ran with `flash.py`,
+the script the GUI runs for it: 15 min, flashed area read back identical.
 
-**Not tested yet** (field test pending):
+**In the car at a real charger:** the limiter works; the charge current follows the pedal taps.
 
-- whether the car sends the pedal frames (0x200, 0x394) while it is charging and not READY,
-- the behaviour with a real car and a real charger,
+**Not tested yet:**
+
+- other cars and other CCM firmware versions (`patch.py` refuses other versions),
 - PCAN and SocketCAN adapters.
 
 ## Safety and recovery
@@ -280,7 +281,7 @@ version. See [LICENSE](LICENSE).
 extent permitted by law (see sections 15 and 16 of the GPL). Modifying the firmware of a
 vehicle control unit may damage the unit, the vehicle's battery or the charging equipment. It may
 void your warranty, and it may affect your vehicle's type approval and insurance. The patch has
-been tested only on a bench. You use it entirely at your own risk and are responsible for
+been tested on a bench and in one car. You use it entirely at your own risk and are responsible for
 complying with the laws of your country. Do not flash while the car is charging or driving.
 
 "Hyundai" and "Ioniq" are trademarks of their owners and are used here only to name the vehicle

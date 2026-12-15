@@ -214,8 +214,8 @@ All fields can be read over JTAG/Nexus while the CCM runs:
   the reader (0x1C4FA).
 - **Torn reads** of the 2-byte present current would need the writer to be preempted between the
   two bytes. The effect would be bounded by reduce-only and by the 30..200 A range.
-- **Pedal frames while charging**: it is not yet confirmed that the car sends 0x200/0x394 while
-  it is charging and not READY (field test).
+- **Pedal frames while charging**: confirmed in the car test at a real charger; the limiter
+  reacts to the pedal taps while charging.
 - **One firmware version.** All addresses belong to the analysed version. `patch.py` checks the
   version by hash and refuses others.
 
