@@ -65,6 +65,18 @@ Implemented in `ccmcan.key_from_seed()`. Bench example: seed `F3C15D1D` → key 
 | 3 | `31 01 FF 00 01` | (`7F 31 78`) `71 01 FF 00 …` | erase 0x8000..0xBFFFF (application region) and the valid marker; ~4.5 s |
 | 4 | `34 00 44 <addr4> <size4>` | `74 20 00 82` | RequestDownload from 0x8000 |
 | 5 | `36 <counter> <≤128 bytes>` … | `76 <counter>` | TransferData; the counter starts at 01 and wraps FF → 00 |
+
+TransferData details (bootloader functions 0x309C and 0x3066): the answer carries the
+bootloader's own expected counter, which it then increments. A block with the expected counter
+is written. A block with the previous counter (a repeat) is answered positively but **not**
+written, and the counter is still incremented. A lost answer followed by a repeat therefore moves
+the bootloader's counter one ahead; `flash.py` takes the next counter from the answer and, if a
+repeat's answer is lost as well (the next send gets NRC 0x73), from that NRC. Any other counter
+gets NRC 0x73.
+
+The CCM's flow control asks for 2 ms between consecutive frames. Through the car's gateway (OBD
+connector) frames get lost at that rate; `flash.py` resends the block and widens the spacing
+(4, 8, 16 ms, at most 20 ms).
 | 6 | `37` | `77` | RequestTransferExit |
 | 7 | `31 01 FF 01 01` | `71 01 FF 01 …` | **finalize**: checks the image, writes the valid marker |
 | 8 | `11 01` | `51 01` | reset → the new application starts |

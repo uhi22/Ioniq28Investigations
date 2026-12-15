@@ -14,7 +14,7 @@ unpatched read-out of your unit (readout.py) as your recovery image. See README.
 "Recovery".
 
 DEFAULT IS A DRY RUN. A real flash needs --execute --yes. BENCH, or a car that is NOT charging,
-with a stable supply.
+with a stable supply. Works on the CCM's own bus and at the car's OBD connector.
 
   python flash.py --file my_ccm_limiter.bin                 # dry run
   python flash.py --file my_ccm_limiter.bin --execute --yes # real flash (~3 min)
@@ -29,7 +29,35 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ccmcan
 
 MAX_BLOCK = 128                # TransferData payload per block
+BLOCK_TRIES = 5                # sends per block before giving up (lost frames at the OBD connector)
+MAX_CF_GAP = 0.020             # s, upper limit of the consecutive-frame spacing after lost frames
 LONG_P2 = 30.0                 # erase / finalize may answer only at the end, without NRC 0x78
+
+
+class _SafeOut:
+    """stdout that never raises: if the window/pipe showing the output goes away, the flash
+    continues instead of stopping half way (which would leave the CCM in its bootloader)."""
+
+    def __init__(self, out):
+        self.out = out
+
+    def write(self, s):
+        try:
+            return self.out.write(s)
+        except (OSError, ValueError):
+            return len(s)
+
+    def flush(self):
+        try:
+            self.out.flush()
+        except (OSError, ValueError):
+            pass
+
+
+def phase(a, name):
+    """--progress: one line per step, for gui.py."""
+    if a.progress:
+        print(f"@phase {name}", flush=True)
 
 
 def flash(a):
@@ -64,16 +92,19 @@ def flash(a):
     bus = ccmcan.open_bus(a.interface, a.channel, a.bitrate)
     try:
         uds = ccmcan.Uds(ccmcan.IsoTp(bus, verbose=a.verbose), verbose=True)
+        phase(a, "bootloader entry")
         ccmcan.enter_bootloader(uds, bus)
         resp = uds.request([0x10, 0x02], expect_sid=0x50, label="programming session")
         if bytes(resp[2:6]) != bytes([0x00, 0x32, 0x13, 0x88]):
             raise RuntimeError(f"not the bootloader (session answer {resp.hex(' ')})")
+        phase(a, "security access")
         seed = int.from_bytes(uds.request([0x27, 0x01], expect_sid=0x67, label="requestSeed")[2:6], "big")
         key = ccmcan.key_from_seed(seed)
         print(f"     seed=0x{seed:08X}  key=0x{key:08X}")
         uds.request([0x27, 0x02] + list(key.to_bytes(4, "big")), expect_sid=0x67, label="sendKey")
         print("     key accepted")
 
+        phase(a, "erase")
         t0 = time.time()
         uds.p2, p2 = LONG_P2, uds.p2
         uds.request([0x31, 0x01, 0xFF, 0x00, 0x01], expect_sid=0x71, label="eraseMemory")
@@ -82,23 +113,60 @@ def flash(a):
 
         uds.request([0x34, 0x00, 0x44] + list(base.to_bytes(4, "big")) + list(size.to_bytes(4, "big")),
                     expect_sid=0x74, label="RequestDownload")
-        bsc, off, t0 = 1, 0, time.time()
+        phase(a, "transfer")
+        bsc, off, t0, resent = 1, 0, time.time(), 0
+        uds.verbose = not a.progress            # 2 lines per block would flood the GUI log
         while off < size:
             chunk = data[off:off + MAX_BLOCK]
-            uds.request([0x36, bsc] + list(chunk), expect_sid=0x76,
-                        label=f"TransferData {off // MAX_BLOCK + 1}/{nblocks}")
+            blk = off // MAX_BLOCK + 1
+            echo = None
+            for attempt in range(BLOCK_TRIES):
+                try:
+                    resp = uds.request([0x36, bsc] + list(chunk), expect_sid=0x76,
+                                       label=f"TransferData {blk}/{nblocks}")
+                    echo = resp[1]
+                    break
+                except ccmcan.NegativeResponse as e:
+                    # Bootloader logic (0x309C/0x3066): it answers 76 <its expected counter> and
+                    # then counts on; a block sent again whose answer was lost is answered with
+                    # counter+1 and NOT written again. If that answer is lost too, the counter is
+                    # 2 ahead and the next send gets NRC 0x73: the block is written, carry on.
+                    if e.nrc == 0x73 and attempt:
+                        echo = (bsc + 1) & 0xFF
+                        break
+                    raise
+                except TimeoutError as e:
+                    if attempt == BLOCK_TRIES - 1:
+                        raise
+                    # A frame got lost (seen at the car's OBD connector behind the gateway): send
+                    # the block again, with wider spacing of its consecutive frames from now on.
+                    uds.tp.min_gap = min(max(2 * uds.tp.min_gap, 0.004), MAX_CF_GAP)
+                    resent += 1
+                    print(f"     block {blk}: {e}; sending it again, consecutive-frame gap now "
+                          f"{uds.tp.min_gap * 1000:.0f} ms", flush=True)
+                    ccmcan.drain(bus, 0.3)
+            if echo != bsc:
+                if attempt and echo == (bsc + 1) & 0xFF:
+                    print(f"     block {blk}: was already written (its first answer was lost)", flush=True)
+                else:
+                    raise RuntimeError(f"block {blk}: bootloader answered counter {echo:02X}, sent {bsc:02X}")
             off += len(chunk)
-            bsc = (bsc + 1) & 0xFF
+            bsc = (echo + 1) & 0xFF
+            if a.progress and ((off // MAX_BLOCK) % 4 == 0 or off >= size):
+                print(f"@progress {off} {size}", flush=True)
             if (off // MAX_BLOCK) % 50 == 0:
-                print(f"     ... {off}/{size} ({100 * off // size}%)")
-        print(f"     transfer done in {time.time() - t0:.1f}s")
+                print(f"     ... {off}/{size} ({100 * off // size}%)", flush=True)
+        uds.verbose = True
+        print(f"     transfer done in {time.time() - t0:.1f}s ({resent} blocks sent again)")
         uds.request([0x37], expect_sid=0x77, label="RequestTransferExit")
 
+        phase(a, "finalize")
         t0 = time.time()
         uds.p2, p2 = LONG_P2, uds.p2
         uds.request([0x31, 0x01, 0xFF, 0x01, 0x01], expect_sid=0x71, label="finalize/validate")
         uds.p2 = p2
         print(f"     finalize answered after {time.time() - t0:.1f}s")
+        phase(a, "reset")
         if not a.no_reset:
             uds.request([0x11, 0x01], label="ECUReset", allow_nrc=(0x78,))
         print("\nDONE.")
@@ -120,9 +188,11 @@ def main():
     ap.add_argument("--execute", action="store_true", help="talk to the bus (default: dry-run)")
     ap.add_argument("--yes", action="store_true", help="confirm backup + bench; required with --execute")
     ap.add_argument("--verbose", action="store_true", help="log every CAN frame")
+    ap.add_argument("--progress", action="store_true", help="print @phase/@progress lines (for gui.py)")
     a = ap.parse_args()
     if a.seed is None and not a.file:
         ap.error("need --file or --seed")
+    sys.stdout, sys.stderr = _SafeOut(sys.stdout), _SafeOut(sys.stderr)
     try:
         return flash(a)
     except Exception as e:

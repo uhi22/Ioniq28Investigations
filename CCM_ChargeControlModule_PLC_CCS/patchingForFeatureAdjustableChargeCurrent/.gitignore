@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+# your read-outs and patched images (gui.py / readout.py --folder): never publish them
+my_ccm/

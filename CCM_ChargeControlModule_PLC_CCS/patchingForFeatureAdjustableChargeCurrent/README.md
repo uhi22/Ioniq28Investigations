@@ -71,10 +71,13 @@ the version; it contains none of the vendor's firmware.
 
 | File | Purpose |
 |---|---|
-| [`readout.py`](readout.py) | reads the 768 KiB code flash of your CCM over CAN (bootloader service 0x23, ~3 min). The result is the input for `patch.py` **and your recovery image**. |
+| [`gui.py`](gui.py), [`gui.bat`](gui.bat) | **a simple window for all steps** (test connection, read out, patch, flash) with progress bar and remaining time. It runs the scripts below. |
+| [`ping.py`](ping.py) | checks that the CCM answers: application or bootloader, part number, software version. Read-only, 1 s. |
+| [`readout.py`](readout.py) | reads the flash of your CCM over CAN (bootloader service 0x23). With `--folder my_ccm`: code, data and shadow flash into `my_ccm/<date>_<MAC>/` with checksums. The code flash is the input for `patch.py` **and your recovery image**. |
 | [`patch.py`](patch.py) | adds the patch to your read-out: checks the version, writes the jump and the hook, recomputes the application CRC. Offline, no CAN. |
-| [`flash.py`](flash.py) | flashes an image (patched or your original) over CAN (~3 min). Dry run by default. |
+| [`flash.py`](flash.py) | flashes an image (patched or your original) over CAN (~3 min on the bench, ~15 min at the OBD connector). Dry run by default. |
 | [`ccmcan.py`](ccmcan.py) | shared helpers: ISO-TP, UDS, the bootloader's seed→key algorithm, image CRC and checks |
+| [`requirements.txt`](requirements.txt) | the Python packages: `python -m pip install -r requirements.txt` |
 | [`hook/hook_limiter.bin`](hook/hook_limiter.bin) | **the patch as bytes** (1322 bytes, placed at 0x60000) |
 | [`hook/hook_limiter.S`](hook/hook_limiter.S), [`hook_common.inc`](hook/hook_common.inc), [`params.inc`](hook/params.inc) | the assembly source the bytes were built from, for information (PowerPC VLE) |
 | [`hook/hook_limiter.lst`](hook/hook_limiter.lst) | disassembly of the hook |
@@ -105,27 +108,50 @@ The patch sends no CAN frames and writes no non-volatile memory. Details:
 
 ## Requirements
 
-- Python 3.8 or newer, and `python-can`:
-  `python -m pip install python-can`
+- Python 3.8 or newer (Windows: python.org installer, tick "Add python.exe to PATH"; it includes
+  tkinter for the GUI. Linux: `sudo apt install python3 python3-tk`), and the packages:
+  `python -m pip install -r requirements.txt` (python-can, gs_usb, libusb-package)
 - A CAN adapter at 500 kbit/s, connected to the CAN bus of the CCM:
   - **FYSETC UCAN / any gs_usb (candleLight) adapter**: the default and the only one tested.
     Also needs `python -m pip install gs_usb libusb-package`. On Windows the adapter must use the
     WinUSB driver (e.g. installed with Zadig).
   - **PEAK PCAN** (`--interface pcan --channel PCAN_USBBUS1`) and **SocketCAN** on Linux
     (`--interface socketcan --channel can0`): supported by python-can and should work. **Untested.**
-- On the bench: a 12 V supply for the CCM, and a terminated CAN bus. In the car: ignition on,
+- On the bench: a 12 V supply for the CCM, and a terminated CAN bus. In the car: the **OBD
+  connector** (CAN-H pin 6, CAN-L pin 14, ground pin 5), car switched on (ignition on or READY),
   **not charging**, no other diagnostic tester active, and a stable 12 V supply during the flash
   (a charger on the 12 V battery helps).
+- At the OBD connector the car's gateway forwards the diagnostic messages to the CCM. It is
+  slower than the CCM's own bus and loses frames when they come too fast; the scripts handle
+  that (see "Times" below).
+
+## The easy way: the GUI
+
+Windows: double-click `gui.bat`. Otherwise: `python gui.py`.
+
+1. **Test connection.** Expected: `CCM answers: APPLICATION running`, part number `91950G7200`,
+   software version `103`.
+2. **1. Read out.** Creates `my_ccm/<date>_<MAC>/` next to the scripts with your code, data and
+   shadow flash, checksums and `info.txt`. `my_ccm/` is in `.gitignore`: never publish its
+   content.
+3. **2. Patch.** The original read-out is filled in automatically; *Build patched image* writes
+   `…_limiter.bin` into the same folder.
+4. **3. Flash.** First with "Dry run" ticked, then without. Do not close the window or disconnect
+   until it says `DONE`.
+
+Back to stock: tab 3, choose your `…_codeflash.bin`, flash. Everything the GUI does can also be
+done with the scripts, as described next.
 
 ## Step by step
 
 All scripts do a **dry run** by default and only print what they would do. `--execute` makes
 them talk to the bus.
 
-**1. Read out your CCM** (~3 min, the CCM is reset into the bootloader and back):
+**1. Read out your CCM** (the CCM is reset into the bootloader and back):
 
 ```
-python readout.py --out my_ccm_original.bin --execute
+python readout.py --out my_ccm_original.bin --execute       # code flash only
+python readout.py --folder my_ccm --execute                 # or: code, data, shadow flash into my_ccm/<date>_<MAC>/
 ```
 
 Keep this file safe. It is your **recovery image**, the only way back to stock (step 5).
@@ -144,7 +170,7 @@ It stops with an error if your CCM has a different software version or is alread
 python hook/simulate.py
 ```
 
-**4. Flash the patched image** (~3 min):
+**4. Flash the patched image** (~3 min on the bench, ~15 min at the OBD connector):
 
 ```
 python flash.py --file my_ccm_limiter.bin                  # dry run: checks the image
@@ -160,6 +186,19 @@ patched application and sends its cyclic frames (0x5E5, 0x5E9, …) again.
 ```
 python flash.py --file my_ccm_original.bin --execute --yes
 ```
+
+**Times** (measured 2026-12-15):
+
+| | CCM's own bus (bench) | car, OBD connector (through the gateway) |
+|---|---|---|
+| read-out, code flash | ~3 min | ~6 min |
+| read-out, code + data + shadow flash | ~3.5 min | ~6.5 min |
+| flash | ~3 min | ~15 min |
+
+At the OBD connector the gateway loses frames if the scripts send them as fast as the CCM allows
+(2 ms apart). `flash.py` then sends the affected block again and spaces the frames wider
+(up to 16–20 ms), which makes the flash slower but reliable. In the car test 3 of 2827 blocks
+were sent again; the flashed area read back byte-identical.
 
 The key for the bootloader's security access is computed by the scripts. To check it on its own:
 `python flash.py --seed 0x11223344`.
@@ -208,6 +247,10 @@ pedal frames at the car's rates (0x200 every 10 ms, 0x394 every 20 ms) and extra
   the 30 A minimum, pedal frames missing for up to 60 s (the limit is kept; a press during which
   the frames stop for more than 0.5 s is ignored);
 - three sessions in a row: each one starts at 100 A again.
+
+**In the car (2026-12-15), at the OBD connector:** the GUI and the scripts read out the CCM
+and flashed it (the same limiter image it already had), then read the flashed area back:
+identical. This tested the tools, not yet the charging.
 
 **Not tested yet** (field test pending):
 

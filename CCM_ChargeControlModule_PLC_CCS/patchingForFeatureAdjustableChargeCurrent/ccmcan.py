@@ -48,6 +48,8 @@ class IsoTp:
         self.pad = pad
         self.use_padding = use_padding
         self.verbose = verbose
+        self.min_gap = 0.0      # s, lower bound for the consecutive-frame spacing (raised by flash.py
+                                # when the car's gateway loses frames at the CCM's STmin of 2 ms)
 
     def _tx(self, data):
         import can
@@ -100,12 +102,15 @@ class IsoTp:
                     raise IOError("ECU flow control: overflow/abort")
                 return f[1], f[2]
 
-    @staticmethod
-    def _sleep_stmin(stmin):
+    def _sleep_stmin(self, stmin):
+        s = 0.0
         if 0 < stmin <= 0x7F:
-            time.sleep(stmin / 1000.0)
+            s = stmin / 1000.0
         elif 0xF1 <= stmin <= 0xF9:
-            time.sleep((stmin - 0xF0) / 1_000_000.0)
+            s = (stmin - 0xF0) / 1_000_000.0
+        s = max(s, self.min_gap)
+        if s:
+            time.sleep(s)
 
     def recv(self, timeout=2.0):
         f = self._rx(timeout)
@@ -188,23 +193,54 @@ def app_running(bus, seconds=0.4):
     return False
 
 
-def enter_bootloader(uds, bus, timeout=6.0):
+def drain(bus, seconds=0.2):
+    """Discard frames for a while (a late answer must not be taken for the next request)."""
+    end = time.time() + seconds
+    while time.time() < end:
+        bus.recv(timeout=0.02)
+
+
+def probe_state(tp, bus, timeout=0.5):
+    """Which software answers: 'boot' (bootloader), 'app' (application) or None (no answer).
+
+    Sends ReadMemoryByAddress 23 14 00000000 01 (read-only). The bootloader answers 63 ..,
+    the application does not support 0x23 and answers 7F 23 11. The bootloader outside its
+    programming session (e.g. after an interrupted flash) answers 7F 23 24: also 'boot'.
+    Unlike the cyclic 0x5E* frames this also works at the car's OBD connector (gateway).
+    """
+    drain(bus, 0.05)
+    tp.send(bytes([0x23, 0x14, 0, 0, 0, 0, 1]))
+    end = time.time() + timeout
+    while time.time() < end:
+        r = tp.recv(timeout=max(0.01, end - time.time()))
+        if r is None:
+            break
+        if r[:1] == b"\x63":
+            return "boot"
+        if r[:2] == b"\x7f\x23" and len(r) >= 3 and r[2] != 0x78:
+            return "app" if r[2] == 0x11 else "boot"
+    drain(bus)
+    return None
+
+
+def enter_bootloader(uds, bus, timeout=8.0):
     """Application -> resident bootloader: 10 03, 10 02 (the CCM resets into the bootloader),
-    then TesterPresent until it answers and the cyclic frames have stopped."""
-    if not app_running(bus):
-        print("  no cyclic 0x5E* frames: assuming the bootloader is already active")
+    then the 0x23 probe until the bootloader answers. Works on the CCM's own bus and at the
+    car's OBD connector (where the cyclic 0x5E* frames are not visible)."""
+    st = probe_state(uds.tp, bus)
+    if st == "boot":
+        print("  bootloader already active")
         return
+    if st is None:
+        raise RuntimeError("the CCM does not answer: check the wiring (OBD pins 6/14), "
+                           "ignition on, bit rate")
     print("  application running -> 10 03, 10 02 (reset into the bootloader)")
     uds.request([0x10, 0x03], expect_sid=0x50, label="extended session")
     uds.request([0x10, 0x02], expect_sid=0x50, label="programming session")
     t0 = time.time()
     while time.time() - t0 < timeout:
         time.sleep(0.3)
-        try:
-            uds.request([0x3E, 0x00], expect_sid=0x7E, label="TesterPresent")
-        except Exception:
-            continue
-        if not app_running(bus, 0.25):
+        if probe_state(uds.tp, bus) == "boot":
             print(f"  bootloader active after {time.time() - t0:.1f} s")
             return
     raise RuntimeError("the CCM did not switch to the bootloader")
